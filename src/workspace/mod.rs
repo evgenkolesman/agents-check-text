@@ -1,13 +1,17 @@
 //! A folder the agent may look into. There is no way to write through it and no way out of it.
 
+mod secrets;
+
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 
 use crate::error::AppError;
+use secrets::is_secret;
 
 const MAX_FILES: usize = 500;
 const MAX_BYTES: u64 = 20_000;
+const MAX_UPLOAD_BYTES: usize = 100_000;
 // not the project's own text, and far too much of it
 const SKIPPED_DIRS: [&str; 5] = [".git", ".idea", ".venv", "node_modules", "target"];
 
@@ -113,27 +117,20 @@ impl Workspace {
     }
 }
 
-/// Files whose content must not leave the machine inside a prompt.
-fn is_secret(name: &str) -> bool {
-    let name = name.to_lowercase();
-    let env_file = name.starts_with(".env") && !name.ends_with(".example");
-    let key_file = [".pem", ".key", ".p12", ".pfx", ".jks", ".keystore"]
-        .iter()
-        .any(|end| name.ends_with(end));
-    let known = [
-        "credentials",
-        "credentials.json",
-        "secrets.json",
-        "secrets.yaml",
-        "secrets.yml",
-        ".netrc",
-        ".npmrc",
-    ];
-    env_file
-        || key_file
-        || known.contains(&name.as_str())
-        || name.starts_with("id_rsa")
-        || name.starts_with("id_ed25519")
+/// The text of a file that came with a request, under the same rules as a file on disk.
+pub fn uploaded_text(name: &str, bytes: &[u8]) -> Result<String, AppError> {
+    let last = name.rsplit(['/', '\\']).next().unwrap_or(name); // a name may come with folders
+    let refuse = |why: String| Err(AppError::BadRequest(why));
+    if is_secret(last) {
+        return refuse(format!("{name} may hold secrets and is not read"));
+    }
+    if bytes.len() > MAX_UPLOAD_BYTES {
+        return refuse(format!("{name} is larger than 100 KB"));
+    }
+    if bytes.contains(&0) {
+        return refuse(format!("{name} is not a text file"));
+    }
+    Ok(String::from_utf8_lossy(bytes).into_owned())
 }
 
 #[cfg(test)]

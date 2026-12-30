@@ -5,6 +5,7 @@ mod common;
 use std::fs;
 
 use agents_check_text::agent::{Agent, MAX_STEPS};
+use agents_check_text::error::AppError;
 use agents_check_text::workspace::Workspace;
 use common::{ScriptedModel, calls, says};
 
@@ -82,4 +83,30 @@ async fn after_the_last_step_the_report_is_asked_without_tools() {
     let asked = model.asked.lock().unwrap();
     assert_eq!(asked.len(), MAX_STEPS + 1);
     assert_eq!(asked[MAX_STEPS].1, 0, "no tools in the last request");
+}
+
+// what a model really sent once instead of a structured call
+const WRITTEN_CALL: &str = "<tool_call>\n<function=list_files>\n</function>\n</tool_call>";
+
+#[tokio::test]
+async fn a_tool_call_written_as_text_is_asked_again() {
+    let (_dir, workspace) = folder();
+    let model = ScriptedModel::new(vec![says(WRITTEN_CALL), says("report")]);
+
+    let report = Agent::new(&model, &workspace).run("check").await.unwrap();
+
+    assert_eq!(report, "report");
+    let asked = model.asked.lock().unwrap();
+    assert_eq!(asked.len(), 2);
+    assert_eq!(asked[0].0.len(), asked[1].0.len(), "the same question again");
+}
+
+#[tokio::test]
+async fn a_model_that_keeps_writing_calls_is_an_error_and_not_a_report() {
+    let (_dir, workspace) = folder();
+    let model = ScriptedModel::new(vec![says(WRITTEN_CALL); 4]);
+
+    let result = Agent::new(&model, &workspace).run("check").await;
+
+    assert!(matches!(result, Err(AppError::Model(_))), "{result:?}");
 }

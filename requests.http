@@ -12,6 +12,20 @@ Content-Type: application/json
 
 > {% client.global.set("scanId", response.body.id); %}
 
+### Send one file itself: here a source file of this project
+POST {{base}}/scans/file
+Content-Type: multipart/form-data; boundary=boundary
+
+--boundary
+Content-Disposition: form-data; name="task"
+
+Проверь этот файл на безопасность
+--boundary
+Content-Disposition: form-data; name="file"; filename="openai.rs"
+
+< ./src/llm/openai.rs
+--boundary--
+
 ### Read that report again
 GET {{base}}/scans/{{scanId}}
 

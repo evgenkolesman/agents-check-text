@@ -1,0 +1,10 @@
+# never into the image: secrets, settings of one computer, build output
+.env
+.env.*
+.cargo
+.git
+.github
+.idea
+target
+tests
+docker-compose.yaml

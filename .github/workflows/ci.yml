@@ -1,0 +1,77 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rust toolchain
+        run: rustup update stable && rustup default stable && rustup component add rustfmt clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Formatting
+        run: cargo fmt --check
+      - name: Static checks
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Tests (the one of the database starts PostgreSQL in Docker)
+        run: cargo test --locked
+
+  compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: cp .env.example .env
+      - name: Build the image and start Docker Compose
+        run: docker compose up -d --build
+      # there is no model here, so no folder is checked: the application starts and reads its database
+      - name: The application answers
+        run: |
+          curl -sS -f --retry 30 --retry-delay 2 --retry-all-errors http://localhost:8096/ping
+          curl -sS -f http://localhost:8096/scans
+      - name: Logs
+        if: always()
+        run: docker compose logs --no-color db app
+
+  # ready programs to download from the run: the target machine needs no Rust
+  binaries:
+    needs: test
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked
+      - uses: actions/upload-artifact@v7
+        with:
+          name: agents-check-text-${{ runner.os }}
+          path: |
+            target/release/agents-check-text
+            target/release/agents-check-text.exe
+
+  image:
+    needs: [test, compose]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository }}:latest
+            ghcr.io/${{ github.repository }}:${{ github.sha }}

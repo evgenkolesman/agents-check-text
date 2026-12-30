@@ -5,7 +5,7 @@ edition = "2024"
 
 [dependencies]
 async-trait = "0.1.95"
-axum = "0.8.9"
+axum = { version = "0.8.9", features = ["multipart"] }
 dotenvy = "0.15.7"
 reqwest = { version = "0.13.6", default-features = false, features = ["json"] }
 serde = { version = "1.0.230", features = ["derive"] }

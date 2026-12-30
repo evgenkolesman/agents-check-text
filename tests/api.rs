@@ -18,10 +18,13 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 
 fn application(replies: Vec<Message>) -> (tempfile::TempDir, Router) {
+    application_with(Arc::new(ScriptedModel::new(replies)))
+}
+
+fn application_with(model: Arc<ScriptedModel>) -> (tempfile::TempDir, Router) {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir(dir.path().join("src")).unwrap();
     let workspace = Workspace::new(dir.path()).unwrap();
-    let model = Arc::new(ScriptedModel::new(replies));
     let service = ScanService::new(Arc::new(InMemory::default()), model, workspace);
     (dir, api::router(service))
 }
@@ -67,4 +70,59 @@ async fn errors_have_their_statuses() {
         no_model,
         (StatusCode::BAD_GATEWAY, "model is not available".to_string())
     );
+}
+
+/// Sends a form as a browser or `curl -F` would.
+async fn upload(app: &Router, file_name: &str, content: &str) -> (StatusCode, String) {
+    let body = format!(
+        "--b\r\nContent-Disposition: form-data; name=\"task\"\r\n\r\ncheck it\r\n\
+         --b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{file_name}\"\r\n\r\n{content}\r\n--b--\r\n"
+    );
+    let request = Request::post("/scans/file")
+        .header("content-type", "multipart/form-data; boundary=b")
+        .body(Body::from(body))
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    (status, String::from_utf8(bytes.to_vec()).unwrap())
+}
+
+#[tokio::test]
+async fn a_sent_file_is_reviewed_as_untrusted_and_without_tools() {
+    let model = Arc::new(ScriptedModel::new(vec![says("one risk")]));
+    let (_dir, app) = application_with(model.clone());
+
+    let (status, created) = upload(&app, "app.py", "password = '1'").await;
+
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let scan: Value = serde_json::from_str(&created).unwrap();
+    assert_eq!(
+        (&scan["path"], &scan["task"], &scan["report"]),
+        (&json!("upload:app.py"), &json!("check it"), &json!("one risk"))
+    );
+    let asked = model.asked.lock().unwrap();
+    let (messages, tools) = &asked[0];
+    assert_eq!(*tools, 0, "the model can do nothing but answer");
+    let question = messages[1].content.clone().unwrap();
+    let tag = question.lines().nth(2).unwrap().trim_matches(['<', '>']).to_string();
+    assert!(tag.starts_with("untrusted-"), "{question}");
+    assert!(question.ends_with(&format!("password = '1'\n</{tag}>")));
+    assert!(messages[0].content.clone().unwrap().contains(&format!("<{tag}>")));
+}
+
+#[tokio::test]
+async fn secrets_and_binaries_are_not_sent_to_the_model() {
+    let (_dir, app) = application(vec![]); // a question to the model would fail the test with 502
+
+    for (name, content) in [
+        (".env", "TOKEN=1"),
+        ("keys/server.pem", "x"),
+        ("a.bin", "\0"),
+        ("big.txt", &"a".repeat(100_001)),
+    ] {
+        let (status, body) = upload(&app, name, content).await;
+
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{name}: {body}");
+    }
 }

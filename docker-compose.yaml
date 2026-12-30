@@ -1,5 +1,5 @@
 services:
-  # the database only; the application is started with cargo run
+  # only the database: docker compose up -d db
   db:
     image: postgres:14.9
     environment:
@@ -14,6 +14,26 @@ services:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${POSTGRES_USER:-checker}"]
       interval: 3s
       retries: 20
+
+  app:
+    build: .
+    image: agents-check-text:local
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-checker}:${POSTGRES_PASSWORD:-checker}@db:5432/${POSTGRES_DB:-checker}
+      # a model that runs on the machine itself, outside this compose
+      LLM_BASE_URL: ${LLM_DOCKER_BASE_URL:-http://host.docker.internal:11434/v1}
+      LLM_MODEL: ${LLM_MODEL:-qwen3:4b}
+    volumes:
+      # the folder to check, read-only: a second wall behind the one in the code
+      - ${SCAN_DIR:-.}:/scan:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      # not 8095: that one stays free for cargo run
+      - "127.0.0.1:${APP_PORT:-8096}:8095"
+    depends_on:
+      db:
+        condition: service_healthy
 
 volumes:
   db-data:
