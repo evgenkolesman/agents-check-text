@@ -1,0 +1,2 @@
+# the checksum of an applied migration must not change with the line endings
+*.sql text eol=lf

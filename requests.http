@@ -1,0 +1,25 @@
+### Run a request with the green triangle on the left. "path" is relative to SCAN_ROOT, empty means the root.
+@base = http://localhost:8095
+
+### Is the server alive
+GET {{base}}/ping
+
+### Check the source folder of this project
+POST {{base}}/scans
+Content-Type: application/json
+
+{"path": "src", "task": "Проверь эту папку на безопасность"}
+
+> {% client.global.set("scanId", response.body.id); %}
+
+### Read that report again
+GET {{base}}/scans/{{scanId}}
+
+### All checks, without the reports
+GET {{base}}/scans
+
+### Error 400: a folder outside the root
+POST {{base}}/scans
+Content-Type: application/json
+
+{"path": "../.."}
